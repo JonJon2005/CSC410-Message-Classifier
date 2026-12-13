@@ -1,0 +1,3 @@
+# Needed only for training or exporting the model.
+# Running predict.py with the saved dictionary uses the Python standard library.
+pandas
