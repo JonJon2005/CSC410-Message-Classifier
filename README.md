@@ -10,7 +10,7 @@ Message Lab classifies pasted workplace messages and drafts plain-text replies f
 2. With Python 3.9 or newer, open a terminal in the folder containing `local_gui.py` and run `python3 local_gui.py` on macOS or Linux, or `python local_gui.py` on Windows.
 3. Open [Message Lab](http://127.0.0.1:8765/). Paste a message or load an example, then click **Classify only**.
 
-The saved classifier is included. No Python packages or Ollama setup are required. Keep the terminal open while you use the GUI. Press **Ctrl+C** to stop it.
+The saved classifier is included. No Python packages or Ollama setup are required. Keep the terminal open while you use the GUI. Click **Close Message Lab** or press **Ctrl+C** to stop it. Closing also releases Qwen if you used it to draft a reply.
 
 ### Optional full demo
 

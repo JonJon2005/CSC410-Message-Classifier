@@ -25,6 +25,7 @@
     .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
     .examples { display: flex; flex-wrap: wrap; gap: 8px; }
     .results { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 16px; }
+    .results[hidden] { display: none; }
     .result { min-height: 190px; }
     .output { white-space: pre-wrap; overflow-wrap: anywhere; }
     .label { display: block; font-size: 1.35rem; margin-bottom: 8px; }
@@ -40,14 +41,18 @@
 <body>
   <main>
     <header>
-      <h1>Message Lab</h1>
+      <div class="tools">
+        <h1>Message Lab</h1>
+        <button type="button" id="close-app">Close Message Lab</button>
+      </div>
       <p class="muted">Check an email’s urgency and get a reply draft when it’s urgent.</p>
+      <p id="close-status" role="status"></p>
     </header>
     <p id="startup" class="panel error" hidden>
       Run <code>python3 local_gui.py</code> from the repo root and open
       <a href="http://127.0.0.1:8765">Message Lab on the local server</a>.
     </p>
-    <section class="panel" aria-label="Message input">
+    <section class="panel" id="message-input" aria-label="Message input">
       <div class="tools">
         <label for="message">Email or support message</label>
         <div class="examples" aria-label="Example messages">
@@ -62,7 +67,7 @@
         <button type="button" data-action="classify">Classify only</button>
       </div>
     </section>
-    <div class="results">
+    <div class="results" id="results">
       <section class="panel result">
         <h2>Urgency</h2>
         <div id="classify" aria-live="polite">
@@ -80,12 +85,17 @@
   <script>
     const message = document.querySelector("#message");
     const buttons = document.querySelectorAll("[data-action]");
+    const exampleButtons = document.querySelectorAll("[data-example]");
+    const closeButton = document.querySelector("#close-app");
+    const closeStatus = document.querySelector("#close-status");
     const urgencyPanel = document.querySelector("#classify");
     const draftPanel = document.querySelector("#draft");
     const startup = document.querySelector("#startup");
     const openedAsFile = window.location.protocol === "file:";
     const draftPrompt = "Urgent messages get a local reply draft for review.";
     let revision = 0;
+    let closing = false;
+    let running = false;
 
     function paragraph(text, className = "") {
       const node = document.createElement("p");
@@ -148,7 +158,7 @@
     }
 
     async function run(allowDraft) {
-      if (openedAsFile) return;
+      if (openedAsFile || closing) return;
       const input = message.value;
       if (!input.trim()) {
         urgencyPanel.replaceChildren(paragraph("Enter an email or support message first.", "error"));
@@ -157,6 +167,7 @@
       }
       const requestedRevision = revision;
       let errorPanel = urgencyPanel;
+      running = true;
       for (const button of buttons) button.disabled = true;
       urgencyPanel.replaceChildren(paragraph("Classifying…", "muted"));
       draftPanel.replaceChildren(paragraph(draftPrompt, "muted"));
@@ -183,7 +194,33 @@
           errorPanel.replaceChildren(paragraph(error.message, "error"));
         }
       } finally {
-        for (const button of buttons) button.disabled = false;
+        running = false;
+        for (const button of buttons) button.disabled = closing;
+      }
+    }
+
+    async function closeApp() {
+      closing = true;
+      revision += 1;
+      closeButton.disabled = true;
+      message.disabled = true;
+      for (const button of [...buttons, ...exampleButtons]) button.disabled = true;
+      closeStatus.textContent = "Closing Message Lab. Any active draft may take a moment to finish.";
+      try {
+        const { warning } = await requestResult("shutdown");
+        closeStatus.textContent = ["Message Lab is closed. You can close this tab.", warning]
+          .filter(Boolean).join(" ");
+        document.querySelector("#message-input").hidden = true;
+        document.querySelector("#results").hidden = true;
+        closeButton.hidden = true;
+      } catch (error) {
+        closing = false;
+        closeButton.disabled = false;
+        message.disabled = false;
+        for (const button of buttons) button.disabled = running;
+        for (const button of exampleButtons) button.disabled = false;
+        clearResults();
+        closeStatus.textContent = error.message;
       }
     }
 
@@ -228,7 +265,7 @@
     };
     const allExamples = [...examples.urgent, ...examples.routine];
     const lastExample = {};
-    for (const button of document.querySelectorAll("[data-example]")) {
+    for (const button of exampleButtons) {
       button.addEventListener("click", () => {
         const category = button.dataset.example;
         const pool = examples[category] ?? allExamples;
@@ -241,6 +278,8 @@
       });
     }
     startup.hidden = !openedAsFile;
+    closeButton.disabled = openedAsFile;
+    closeButton.addEventListener("click", closeApp);
     for (const button of buttons) {
       button.disabled = openedAsFile;
       button.addEventListener("click", () => run(button.dataset.action === "process"));
