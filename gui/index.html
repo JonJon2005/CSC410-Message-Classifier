@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Message Lab</title>
+  <style>
+    :root { color-scheme: light; font-family: system-ui, sans-serif; color: #142a2d; background: #f3f5f0; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { width: min(1040px, 100% - 40px); margin: 56px auto; }
+    header { border-bottom: 1px solid #bbc7bd; padding-bottom: 22px; margin-bottom: 24px; }
+    h1 { font-size: clamp(2.3rem, 6vw, 4rem); letter-spacing: -.055em; margin: 0 0 8px; }
+    h2 { margin: 0 0 14px; font-size: 1.2rem; }
+    p { margin: 0; line-height: 1.55; }
+    .muted { color: #526762; }
+    .panel { padding: 24px; border: 1px solid #c9d3ca; border-radius: 12px; background: #fff; min-width: 0; }
+    .tools { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+    label { font-weight: 700; }
+    textarea { display: block; width: 100%; min-height: 145px; resize: vertical; border: 1px solid #a9bbb0; border-radius: 8px; padding: 14px; font: inherit; line-height: 1.5; color: inherit; background: #fbfcfa; }
+    button { border: 1px solid #1c5c51; border-radius: 7px; padding: 9px 14px; background: white; color: #185349; font: inherit; font-weight: 650; cursor: pointer; }
+    button.primary { background: #185349; color: #fff; }
+    button:disabled { opacity: .55; cursor: wait; }
+    button:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 3px solid #478776; outline-offset: 3px; }
+    .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+    .examples { display: flex; flex-wrap: wrap; gap: 8px; }
+    .results { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 16px; }
+    .result { min-height: 190px; }
+    .output { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .label { display: block; font-size: 1.35rem; margin-bottom: 8px; }
+    .urgent { color: #9b391b; }
+    .error { color: #9b391b; }
+    #startup { margin-bottom: 16px; }
+    details { margin-top: 12px; }
+    summary { cursor: pointer; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; }
+    @media (max-width: 650px) { main { margin: 24px auto; } .results { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Message Lab</h1>
+      <p class="muted">Check an email’s urgency and get a reply draft when it’s urgent.</p>
+    </header>
+    <p id="startup" class="panel error" hidden>
+      Run <code>python3 local_gui.py</code> from the repo root and open
+      <a href="http://127.0.0.1:8765">Message Lab on the local server</a>.
+    </p>
+    <section class="panel" aria-label="Message input">
+      <div class="tools">
+        <label for="message">Email or support message</label>
+        <div class="examples" aria-label="Example messages">
+          <button type="button" data-example="any">Select random example</button>
+          <button type="button" data-example="urgent">Try urgent example</button>
+          <button type="button" data-example="routine">Try routine example</button>
+        </div>
+      </div>
+      <textarea id="message" maxlength="8000" placeholder="Paste an email or support message here…"></textarea>
+      <div class="actions">
+        <button type="button" class="primary" data-action="process">Check and draft if urgent</button>
+        <button type="button" data-action="classify">Classify only</button>
+      </div>
+    </section>
+    <div class="results">
+      <section class="panel result">
+        <h2>Urgency</h2>
+        <div id="classify" aria-live="polite">
+          <p class="muted">The result will show Urgent (1) or Not urgent (0).</p>
+        </div>
+      </section>
+      <section class="panel result">
+        <h2>Reply draft</h2>
+        <div id="draft" aria-live="polite">
+          <p class="muted">Urgent messages get a local reply draft for review.</p>
+        </div>
+      </section>
+    </div>
+  </main>
+  <script>
+    const message = document.querySelector("#message");
+    const buttons = document.querySelectorAll("[data-action]");
+    const urgencyPanel = document.querySelector("#classify");
+    const draftPanel = document.querySelector("#draft");
+    const startup = document.querySelector("#startup");
+    const openedAsFile = window.location.protocol === "file:";
+    const draftPrompt = "Urgent messages get a local reply draft for review.";
+    let revision = 0;
+
+    function paragraph(text, className = "") {
+      const node = document.createElement("p");
+      node.textContent = text;
+      node.className = className;
+      return node;
+    }
+
+    function clearResults() {
+      revision += 1;
+      urgencyPanel.replaceChildren(paragraph("The result will show Urgent (1) or Not urgent (0).", "muted"));
+      draftPanel.replaceChildren(paragraph(draftPrompt, "muted"));
+    }
+
+    function showClassification(panel, result) {
+      const label = document.createElement("strong");
+      label.className = result.prediction === 1 ? "label urgent" : "label";
+      label.textContent = result.prediction === 1 ? "Urgent (1)" : "Not urgent (0)";
+      const score = paragraph(
+        `Score ${result.score.toFixed(8)} · Threshold ${result.threshold.toFixed(8)}`,
+        "muted"
+      );
+      const details = document.createElement("details");
+      const summary = document.createElement("summary");
+      summary.textContent = "Scoring details";
+      const values = document.createElement("pre");
+      const contributions = Object.entries(result.contributions)
+        .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
+        .slice(0, 8)
+        .filter(([, weight]) => weight !== 0)
+        .map(([word, weight]) => `${word}  ${weight.toFixed(8)}`);
+      values.textContent = [
+        `Known words: ${result.known_token_count} of ${result.tokens.length}`,
+        `Tokens: ${JSON.stringify(result.tokens)}`,
+        "",
+        "Largest contributions",
+        ...contributions
+      ].join("\n");
+      details.append(summary, values);
+      panel.replaceChildren(label, score);
+      if (result.known_token_count === 0) {
+        panel.append(paragraph("No learned words matched. The decision follows the threshold alone.", "muted"));
+      }
+      panel.append(details);
+    }
+
+    async function requestResult(action, input) {
+      const response = await fetch("/" + action, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: input })
+      }).catch(() => {
+        throw new Error(
+          "Can't reach Message Lab. Run python3 local_gui.py from the repo root, then try again. Keep the terminal open while you use this page."
+        );
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "The request failed.");
+      return result;
+    }
+
+    async function run(allowDraft) {
+      if (openedAsFile) return;
+      const input = message.value;
+      if (!input.trim()) {
+        urgencyPanel.replaceChildren(paragraph("Enter an email or support message first.", "error"));
+        message.focus();
+        return;
+      }
+      const requestedRevision = revision;
+      let errorPanel = urgencyPanel;
+      for (const button of buttons) button.disabled = true;
+      urgencyPanel.replaceChildren(paragraph("Classifying…", "muted"));
+      draftPanel.replaceChildren(paragraph(draftPrompt, "muted"));
+      try {
+        const result = await requestResult("classify", input);
+        if (requestedRevision !== revision) return;
+        showClassification(urgencyPanel, result);
+        if (!allowDraft) {
+          draftPanel.replaceChildren(paragraph("Classification only. No draft requested.", "muted"));
+          return;
+        }
+        if (result.prediction !== 1) {
+          draftPanel.replaceChildren(paragraph("Skipped because the message was classified as not urgent.", "muted"));
+          return;
+        }
+        errorPanel = draftPanel;
+        draftPanel.replaceChildren(paragraph("Generating a local draft…", "muted"));
+        const { draft } = await requestResult("draft", input);
+        if (requestedRevision === revision) {
+          draftPanel.replaceChildren(paragraph(draft, "output"));
+        }
+      } catch (error) {
+        if (requestedRevision === revision) {
+          errorPanel.replaceChildren(paragraph(error.message, "error"));
+        }
+      } finally {
+        for (const button of buttons) button.disabled = false;
+      }
+    }
+
+    message.addEventListener("input", clearResults);
+    const examples = {
+      urgent: [
+        "Every checkout terminal across our three stores has stopped accepting payments. Customers cannot complete purchases, and none of our staff can process orders. There is no working alternative right now.",
+        "Our payment gateway is returning errors on every transaction. All online orders are blocked and we need help immediately.",
+        "Payroll is blocked because the bank file failed validation. The submission deadline is in 30 minutes, and everyone on the hourly team could miss payday.",
+        "The conference room flooded overnight. Facilities has closed the floor and our team needs a new room for the 9 a.m. interview.",
+        "The shipment for tomorrow's event is stuck at the depot. The venue closes in an hour, and we have no backup equipment.",
+        "The vendor portal is down and we cannot submit the signed bid. The deadline is today at noon and the portal is the only way to submit.",
+        "The employee badge system is down. Nobody can enter the building, and the morning shift is waiting outside.",
+        "The spreadsheet with today's payroll totals was corrupted. We cannot submit payroll, and the bank cutoff is in 20 minutes.",
+        "The print shop just canceled our order. The conference starts in two hours and we have no copies of the attendee packets.",
+        "The live training link is returning an error for everyone. The session started five minutes ago and all attendees are locked out.",
+        "We received the wrong batch of parts. The production line is stopped and the replacement shipment has not arrived.",
+        "The elevator is stuck between floors and two visitors are trapped inside. Building security needs help immediately.",
+        "The hotel canceled our room block for tonight. Twenty visiting staff members are already on their way and have nowhere to stay.",
+        "The office network has gone down across all floors. Nobody can connect to the shared drive or process today's orders.",
+        "The water pipe burst in the office and water is spreading toward the server room. We need facilities on site immediately.",
+        "All card readers are offline and the checkout line is backed up. Staff cannot process any payments."
+      ],
+      routine: [
+        "Could you send the updated pricing list sometime next week?",
+        "I'd like to update my billing address.",
+        "Where can I find the template for next month's expense reports?",
+        "I'd like to move our weekly check-in to Thursday afternoon.",
+        "Could you share the agenda for next month's team meeting?",
+        "What are the dates for next quarter's training sessions?",
+        "Where can I find the annual leave policy?",
+        "Could you send the updated seating chart for next month?",
+        "I'd like to reserve a conference room for next Thursday.",
+        "What time does the office open on Fridays?",
+        "What are the dates for this year's professional development workshops?",
+        "Could you share the updated schedule for next quarter's vendor reviews?",
+        "Could you send the latest copy of the supplier catalog?",
+        "Can we reschedule the design review to next Wednesday?",
+        "I'd like a copy of the revised project timeline when it's ready.",
+        "What are your usual hours for equipment pickup?"
+      ]
+    };
+    const allExamples = [...examples.urgent, ...examples.routine];
+    const lastExample = {};
+    for (const button of document.querySelectorAll("[data-example]")) {
+      button.addEventListener("click", () => {
+        const category = button.dataset.example;
+        const pool = examples[category] ?? allExamples;
+        const candidates = pool.filter((sample) => sample !== lastExample[category] && sample !== message.value);
+        const sample = candidates[Math.floor(Math.random() * candidates.length)];
+        lastExample[category] = sample;
+        message.value = sample;
+        clearResults();
+        message.focus();
+      });
+    }
+    startup.hidden = !openedAsFile;
+    for (const button of buttons) {
+      button.disabled = openedAsFile;
+      button.addEventListener("click", () => run(button.dataset.action === "process"));
+    }
+  </script>
+</body>
+</html>
