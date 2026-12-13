@@ -1,7 +1,9 @@
 """Serve the classifier and reply generator on a local browser page."""
 
+import argparse
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import threading
@@ -12,7 +14,7 @@ from pathlib import Path
 from urllib.error import URLError
 from urllib.request import urlopen
 
-from reply_generator.draft_reply import draft_reply
+from reply_generator.draft_reply import MODEL, draft_reply
 
 
 ROOT = Path(__file__).resolve().parent
@@ -20,6 +22,7 @@ HOST = "127.0.0.1"
 PORT = 8765
 ADDRESS = f"{HOST}:{PORT}"
 URL = f"http://{ADDRESS}"
+OLLAMA_URL = "http://127.0.0.1:11434"
 MAX_MESSAGE_LENGTH = 8000
 MAX_REQUEST_BYTES = 64 * 1024
 
@@ -50,6 +53,7 @@ class LocalApp(ThreadingHTTPServer):
                     raise RuntimeError("Install Ollama and download qwen3.5:4b to draft replies.")
                 self.ollama_process = subprocess.Popen(
                     [executable, "serve"],
+                    env={**os.environ, "OLLAMA_HOST": OLLAMA_URL},
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                 )
@@ -62,7 +66,7 @@ class LocalApp(ThreadingHTTPServer):
     @staticmethod
     def ollama_ready():
         try:
-            with urlopen("http://127.0.0.1:11434/api/version", timeout=0.25) as response:
+            with urlopen(f"{OLLAMA_URL}/api/version", timeout=0.25) as response:
                 return response.status == 200
         except (URLError, TimeoutError):
             return False
@@ -137,12 +141,36 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(200, result)
 
 
+def prepare_reply_model(app):
+    executable = shutil.which("ollama")
+    if executable is None:
+        raise RuntimeError("Install Ollama or run the full demo setup script for your operating system.")
+    app.ensure_ollama()
+    env = {**os.environ, "OLLAMA_HOST": OLLAMA_URL}
+    installed = subprocess.run(
+        [executable, "show", MODEL],
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    if installed.returncode != 0:
+        print(f"Downloading {MODEL} (about 4 GB)…", flush=True)
+        subprocess.run([executable, "pull", MODEL], env=env, check=True)
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--setup-ollama", action="store_true", help="Download the reply model before opening the GUI")
+    args = parser.parse_args()
     with LocalApp() as app:
-        print(f"Open {URL} · Ctrl+C to stop", flush=True)
-        threading.Thread(target=webbrowser.open, args=(URL,), daemon=True).start()
         try:
+            if args.setup_ollama:
+                prepare_reply_model(app)
+            print(f"Open {URL} · Ctrl+C to stop", flush=True)
+            threading.Thread(target=webbrowser.open, args=(URL,), daemon=True).start()
             app.serve_forever()
+        except (RuntimeError, OSError, subprocess.CalledProcessError) as error:
+            parser.exit(1, f"Message Lab: {error}\n")
         except KeyboardInterrupt:
             pass
 
