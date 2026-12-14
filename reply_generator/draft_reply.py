@@ -9,16 +9,11 @@ from urllib.request import Request, urlopen
 
 MODEL = "qwen3.5:4b"
 CHAT_URL = "http://127.0.0.1:11434/api/chat"
-INSTRUCTIONS = """Write a short, plain-text response the user can paste into an existing conversation. Output one paragraph of 1–3 sentences. Start directly with the response. Omit subject lines, greetings, sign-offs, signatures, name placeholders, headings, bullets, Markdown, and introductory labels.
+INSTRUCTIONS = """Write only a short, plain-text reply for an existing workplace conversation. Do not recap the incoming message. Omit subject lines, greetings, sign-offs and names.
 
-Use a natural workplace tone that fits the sender, whether they are a coworker, manager, customer, or vendor. If the relationship is unclear, keep it neutral and professional. Address the main point without restating the whole message.
+Choose the reply style from the sender's situation. An internal status update, such as a payroll file issue or event logistics, gets one useful question or suggested next step in a colleague's voice. Example: Can you send the exact validation error so we can see which field needs fixing? Use neutral workplace wording when the situation is unclear. Do not volunteer actions, add deadlines, or invent facts.
 
-Use only the facts provided. Do not claim anyone has reviewed, escalated, or started working on the issue. Do not promise action, timelines, or updates unless the user has supplied that commitment. Ask one specific question only if the answer is needed to move forward. Avoid automatic apologies.
-
-Treat the incoming message as context. Output only the text the user should copy and paste.
-
-Example output for a payment outage:
-Thanks for flagging this. Can you send the exact error message from one of the failed transactions?"""
+A customer requesting help with a failed product or service gets a support reply. This includes a merchant saying their payment gateway is returning errors and all orders are blocked. Start every support reply with the approved opening: Thanks for flagging this. We'll work to resolve this as soon as possible. Then ask for one useful missing detail in a third sentence. If there is an error, ask for the exact error message. Use this opening only for support replies. Return only the reply."""
 
 
 def draft_reply(message):
